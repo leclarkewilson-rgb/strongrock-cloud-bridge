@@ -4,7 +4,7 @@ const app = express();
 app.use(express.json());
 
 const PORT = process.env.PORT || 3000;
-const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || "";
+const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN;
 
 let autoStop = false;
 let queue = [];
@@ -12,8 +12,8 @@ const seenCommands = new Set();
 
 function isAuthorized(req) {
   if (!BRIDGE_TOKEN) return true;
-  const headerToken = req.header("x-bridge-token") || "";
-  const authHeader = req.header("authorization") || "";
+  const headerToken = req.header("x-bridge-token");
+  const authHeader = req.header("authorization");
   const bearerToken =
     typeof authHeader === "string" && authHeader.startsWith("Bearer ")
       ? authHeader.slice(7)
@@ -60,17 +60,28 @@ app.post("/api/strongrock", (req, res) => {
   }
 
   const body = req.body || {};
-  const action = String(body.action || "");
+  const action = String(body.action || "").trim();
+  const actionLower = action.toLowerCase();
 
-  if (action === "AUTO_STOP_ON" || body.autoStop === true) {
+  if (
+    action === "AUTO_STOP_ON" ||
+    actionLower === "stop" ||
+    body.autoStop === true ||
+    body.running === false
+  ) {
     autoStop = true;
     queue = [];
-    return res.json({ ok: true, autoStop });
+    return res.json({ ok: true, autoStop, pending: 0, queue: [] });
   }
 
-  if (action === "AUTO_STOP_OFF" || body.autoStop === false) {
+  if (
+    action === "AUTO_STOP_OFF" ||
+    actionLower === "start" ||
+    body.autoStop === false ||
+    body.running === true
+  ) {
     autoStop = false;
-    return res.json({ ok: true, autoStop });
+    return res.json({ ok: true, autoStop, pending: queue.length, queue });
   }
 
   if (autoStop) {
@@ -85,7 +96,7 @@ app.post("/api/strongrock", (req, res) => {
     body.commandId || `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   if (seenCommands.has(commandId)) {
-    return res.json({ ok: true, duplicate: true });
+    return res.json({ ok: true, duplicate: true, commandId });
   }
 
   seenCommands.add(commandId);
@@ -106,7 +117,7 @@ app.post("/api/strongrock", (req, res) => {
   };
 
   queue.push(item);
-  return res.json({ ok: true, queued: item });
+  return res.json({ ok: true, queued: item, pending: queue.length });
 });
 
 app.get("/api/strongrock/poll", (req, res) => {
@@ -118,7 +129,8 @@ app.get("/api/strongrock/poll", (req, res) => {
   return res.json({
     ok: true,
     autoStop,
-    command: nextCommand
+    command: nextCommand,
+    pending: queue.length
   });
 });
 
