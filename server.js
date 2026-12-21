@@ -14,9 +14,23 @@ function isAuthorized(req) {
   if (!BRIDGE_TOKEN) return true;
   const headerToken = req.header("x-bridge-token") || "";
   const authHeader = req.header("authorization") || "";
-  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+  const bearerToken =
+    typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7)
+      : "";
   return headerToken === BRIDGE_TOKEN || bearerToken === BRIDGE_TOKEN;
 }
+
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type,x-bridge-token,Authorization"
+  );
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
 
 app.get("/health", (req, res) => {
   res.json({
@@ -28,23 +42,35 @@ app.get("/health", (req, res) => {
   });
 });
 
+app.get("/api/strongrock", (req, res) => {
+  if (!isAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: "Unauthorized" });
+  }
+  res.json({
+    ok: true,
+    autoStop,
+    pending: queue.length,
+    queue
+  });
+});
+
 app.post("/api/strongrock", (req, res) => {
   if (!isAuthorized(req)) {
     return res.status(401).json({ ok: false, error: "Unauthorized" });
   }
 
   const body = req.body || {};
-  const action = String(body.action || "").toUpperCase();
+  const action = String(body.action || "");
 
   if (action === "AUTO_STOP_ON" || body.autoStop === true) {
     autoStop = true;
     queue = [];
-    return res.json({ ok: true, autoStop: true, cleared: true });
+    return res.json({ ok: true, autoStop });
   }
 
   if (action === "AUTO_STOP_OFF" || body.autoStop === false) {
     autoStop = false;
-    return res.json({ ok: true, autoStop: false });
+    return res.json({ ok: true, autoStop });
   }
 
   if (autoStop) {
@@ -56,11 +82,10 @@ app.post("/api/strongrock", (req, res) => {
   }
 
   const commandId =
-    body.commandId ||
-    `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    body.commandId || `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   if (seenCommands.has(commandId)) {
-    return res.json({ ok: true, duplicate: true, commandId });
+    return res.json({ ok: true, duplicate: true });
   }
 
   seenCommands.add(commandId);
@@ -76,7 +101,7 @@ app.post("/api/strongrock", (req, res) => {
     lot: Number(body.lot || 0.01),
     sl: Number(body.sl || 0),
     tp: Number(body.tp || 0),
-    comment: body.comment || "StrongRockPro",
+    comment: body.comment || "StrongRock",
     createdAt: Date.now()
   };
 
@@ -90,7 +115,7 @@ app.get("/api/strongrock/poll", (req, res) => {
   }
 
   const nextCommand = autoStop ? null : queue.shift() || null;
-  res.json({
+  return res.json({
     ok: true,
     autoStop,
     command: nextCommand
